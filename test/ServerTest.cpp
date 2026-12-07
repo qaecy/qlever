@@ -555,6 +555,30 @@ TEST(ServerTest, setRuntimeParameters) {
 }
 
 // _____________________________________________________________________________
+TEST(ServerTest, setRuntimeParametersResizesTheCache) {
+  using ad_utility::MemorySize;
+  auto qec = getQec(TestIndexConfig{"<a> <b> <c> ."});
+  auto server = makeServerForTesting(qec->getIndex().getOnDiskBase());
+  // Read first: the helper takes the write lock.
+  auto [maxSize, maxSingle] = [] {
+    auto parameters = globalRuntimeParameters.rlock();
+    return std::pair{parameters->cacheMaxSize_.get(),
+                     parameters->cacheMaxSizeSingleEntry_.get()};
+  }();
+  auto cleanupSize =
+      setRuntimeParameterForTest<&RuntimeParameters::cacheMaxSize_>(maxSize);
+  auto cleanupSingle =
+      setRuntimeParameterForTest<&RuntimeParameters::cacheMaxSizeSingleEntry_>(
+          maxSingle);
+
+  auto response = server.process(makeGetRequest(
+      "/?cache-max-size=7MB&cache-max-size-single-entry=3MB", "accessToken"));
+  EXPECT_THAT(response, StatusIs(http::status::ok));
+  EXPECT_EQ(server.cache().getMaxSize(), MemorySize::megabytes(7));
+  EXPECT_EQ(server.cache().getMaxSizeSingleEntry(), MemorySize::megabytes(3));
+}
+
+// _____________________________________________________________________________
 TEST(ServerTest, setIndexAndTextDescription) {
   auto qec = getQec(TestIndexConfig{"<a> <b> <c> ."});
   auto server = makeServerForTesting(qec->getIndex().getOnDiskBase());

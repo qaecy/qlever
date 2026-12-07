@@ -74,6 +74,9 @@ class ServerForTesting {
   Server& server() { return *server_; }
   const Server& server() const { return *server_; }
 
+  // The query result cache of the underlying `Server`.
+  const QueryResultCache& cache() const { return server_->cache(); }
+
   // Access the `DeltaTriplesManager` of the underlying `Server`, e.g. to
   // inspect the delta triples after an `INSERT DATA`/`DELETE DATA` update.
   DeltaTriplesManager& deltaTriplesManager() {
