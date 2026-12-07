@@ -596,6 +596,7 @@ std::optional<nlohmann::json> Server::processSetRuntimeParameters(
   if (!parameterChanged) {
     return std::nullopt;
   }
+  qlever_.applyCacheParameters();
   return nlohmann::json(globalRuntimeParameters.rlock()->toMap());
 }
 

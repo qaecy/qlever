@@ -57,16 +57,9 @@ Qlever::Qlever(const EngineConfig& config, bool skipLoading,
           Index{allocator_}, MaterializedViewsManager{})},
       enablePatternTrick_{!config.noPatterns_},
       disableCaching_{config.disableCaching_} {
-  // Set runtime parameters relevant for caching and propagate them to the
-  // cache.
-  globalRuntimeParameters.wlock()->cacheMaxNumEntries_.setOnUpdateAction(
-      [this](size_t newValue) { cache_.setMaxNumEntries(newValue); });
-  globalRuntimeParameters.wlock()->cacheMaxSize_.setOnUpdateAction(
-      [this](ad_utility::MemorySize newValue) { cache_.setMaxSize(newValue); });
-  globalRuntimeParameters.wlock()->cacheMaxSizeSingleEntry_.setOnUpdateAction(
-      [this](ad_utility::MemorySize newValue) {
-        cache_.setMaxSizeSingleEntry(newValue);
-      });
+  // Each engine keeps its own cache limits; no process-global callback holds
+  // this engine (several engines share one process, any may be destroyed).
+  applyCacheParameters();
 
   // If `skipLoading` is set, we do not touch the on-disk index at all; the
   // instance is expected to be populated later from a blob (see
@@ -110,6 +103,14 @@ Qlever::Qlever(const EngineConfig& config, bool skipLoading,
                    << "' failed: " << ex.what() << "." << std::endl;
     }
   }
+}
+
+// _____________________________________________________________________________
+void Qlever::applyCacheParameters() const {
+  auto parameters = globalRuntimeParameters.rlock();
+  cache_.setMaxNumEntries(parameters->cacheMaxNumEntries_.get());
+  cache_.setMaxSize(parameters->cacheMaxSize_.get());
+  cache_.setMaxSizeSingleEntry(parameters->cacheMaxSizeSingleEntry_.get());
 }
 
 // _____________________________________________________________________________

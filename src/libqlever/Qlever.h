@@ -579,6 +579,9 @@ class Qlever {
   // Clear the query result cache.
   void clearCache() { cache_.clearAll(); }
 
+  // Set this engine's cache limits from the current runtime parameters.
+  void applyCacheParameters() const;
+
   // Create a Query Execution Context needed for execution of single SPARQL
   // query. Use an explicitly snapshotted `IndexAndViews` to make sure we have a
   // consistent state.

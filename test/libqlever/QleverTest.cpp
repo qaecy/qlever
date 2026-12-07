@@ -943,3 +943,37 @@ TEST(Qlever, makeIndexRebuildConfig) {
                                AllOf(HasSubstr("all already exist"),
                                      HasSubstr("rebuild-previous-index-dir")));
 }
+
+// _____________________________________________________________________________
+TEST(LibQlever, enginesKeepTheirOwnCacheLimits) {
+  using ad_utility::MemorySize;
+  auto first = std::make_unique<Qlever>(
+      buildTestIndex("<s> <p> <o> .", ".first"));
+  auto second = std::make_unique<Qlever>(
+      buildTestIndex("<s> <p> <o> .", ".second"));
+  auto firstMax = first->cache().getMaxSize();
+  auto secondMax = second->cache().getMaxSize();
+
+  auto reset = setRuntimeParameterForTest<&RuntimeParameters::cacheMaxSize_>(
+      MemorySize::megabytes(7));
+  EXPECT_EQ(first->cache().getMaxSize(), firstMax);
+  EXPECT_EQ(second->cache().getMaxSize(), secondMax);
+
+  // A destroyed engine leaves nothing for the parameter to call.
+  second.reset();
+  globalRuntimeParameters.wlock()->cacheMaxSize_.set(MemorySize::megabytes(9));
+  EXPECT_EQ(first->cache().getMaxSize(), firstMax);
+
+  // An engine opened later starts from the current value.
+  Qlever third{buildTestIndex("<s> <p> <o> .", ".third")};
+  EXPECT_EQ(third.cache().getMaxSize(), MemorySize::megabytes(9));
+
+  // An engine takes a changed value when asked (the HTTP server does so after
+  // setting runtime parameters).
+  auto resetSingle =
+      setRuntimeParameterForTest<&RuntimeParameters::cacheMaxSizeSingleEntry_>(
+          MemorySize::megabytes(2));
+  first->applyCacheParameters();
+  EXPECT_EQ(first->cache().getMaxSize(), MemorySize::megabytes(9));
+  EXPECT_EQ(first->cache().getMaxSizeSingleEntry(), MemorySize::megabytes(2));
+}
