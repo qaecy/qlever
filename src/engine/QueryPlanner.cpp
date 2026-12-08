@@ -2669,9 +2669,8 @@ auto QueryPlanner::createMaterializedViewJoinReplacements(
     const parsedQuery::BasicGraphPattern& triples) const -> ReplacementPlans {
   ReplacementPlans plans;
 
-  // Check if the user allows query rewriting.
-  // TODO<ullingerc> Do we want to forcefully disable query rewriting if delta
-  // triples are present in the current index to prevent diverging results?
+  // Rewriting is off while delta triples exist (guarded in
+  // `QueryExecutionContext`) or if the user disallows it.
   if (_qec->disableMaterializedViewRewriting()) {
     return plans;
   }

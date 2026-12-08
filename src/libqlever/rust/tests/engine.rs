@@ -4,7 +4,7 @@
 // Against the real libqlever_c and qlever-cli, so these run in the qlever toolchain container (see README.md):
 // QLEVER_C_LIBRARY and QLEVER_CLI name them.
 
-use qlever_embedded::{Error, KeepPrevious, counts, load, open, query, rebuild, update, write_file, write_view};
+use qlever_embedded::{Error, KeepPrevious, counts, load, load_view, open, query, rebuild, update, write_file, write_view};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -85,6 +85,27 @@ fn an_open_index_answers_writes_rebuilds_and_reopens() {
     assert!(matches!(write_view(&engine, "first", limited), Err(Error::Invalid(_))));
     drop(engine);
     assert_eq!(count(&open(&library, &base, 1.0, true).unwrap()), 12);
+}
+
+fn first_number(engine: &qlever_embedded::Engine, sparql: &str) -> u64 {
+    let parsed: serde_json::Value = serde_json::from_str(&answer(engine, sparql, "sparql-json").unwrap()).unwrap();
+    parsed["results"]["bindings"][0]["n"]["value"].as_str().unwrap().parse().unwrap()
+}
+
+#[test]
+#[ignore = "needs libqlever_c and qlever-cli: run in the qlever toolchain container"]
+fn a_loaded_view_does_not_answer_its_own_query_once_the_index_has_delta_triples() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library();
+    let engine = open(&library, &index(dir.path()), 1.0, true).unwrap();
+    let total = "SELECT (COUNT(DISTINCT ?s) AS ?n) WHERE { GRAPH ?g { ?s <http://example.org/p> ?o } }";
+    let by_name = "PREFIX view: <https://qlever.cs.uni-freiburg.de/materializedView/> SELECT ?n WHERE { SERVICE view:total { _:b view:column-n ?n } }";
+    write_view(&engine, "total", total).unwrap();
+    load_view(&engine, "total").unwrap();
+    assert_eq!(first_number(&engine, by_name), 10);
+    update(&engine, "INSERT DATA { GRAPH <http://example.org/g> { <http://example.org/new> <http://example.org/p> <http://example.org/o> } }").unwrap();
+    assert_eq!(first_number(&engine, total), 11);
+    assert_eq!(first_number(&engine, by_name), 10);
 }
 
 #[test]

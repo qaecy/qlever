@@ -898,10 +898,8 @@ std::shared_ptr<IndexScan> MaterializedViewsManager::makeIndexScan(
 std::shared_ptr<IndexScan> MaterializedViewsManager::makeIndexScan(
     QueryExecutionContext* qec, const std::string& cacheKey,
     const VariableToColumnMap& varToCol) const {
-  // TODO<ullingerc> Do we want to forcefully disable query rewriting if delta
-  // triples are present in the current index to prevent diverging results?
-  // (Same concern as in `QueryPlanner::createMaterializedViewJoinReplacements`,
-  // since a cache key alone does not capture the located-triples state.)
+  // Rewriting is off while delta triples exist (guarded in
+  // `QueryExecutionContext`), since a cache key does not capture them.
   auto info =
       loadedViews_.rlock()->queryPatternCache_.lookupByCacheKey(cacheKey);
   if (info == nullptr) {

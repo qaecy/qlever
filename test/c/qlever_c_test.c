@@ -61,6 +61,13 @@ static int counted(const qlever_engine* engine, int expected) {
   return status == QLEVER_OK && strstr(out.data, needle) != NULL;
 }
 
+static int first_value(const qlever_engine* engine, const char* sparql) {
+  buffer out = {0};
+  if (ask(engine, sparql, "sparql-json", &out, NULL) != QLEVER_OK) return -1;
+  const char* at = strstr(out.data, "\"value\":\"");
+  return at == NULL ? -1 : atoi(at + strlen("\"value\":\""));
+}
+
 int main(int argc, char** argv) {
   if (argc != 3) {
     fprintf(stderr, "usage: %s <index base name> <scratch dir>\n", argv[0]);
@@ -141,6 +148,27 @@ int main(int argc, char** argv) {
         "a view the engine refuses to materialize is invalid");
   qlever_free(error);
   error = NULL;
+
+  const char* total = "SELECT (COUNT(DISTINCT ?s) AS ?n) WHERE { GRAPH ?g { ?s <http://example.org/p> ?o } }";
+  const char* by_name = "PREFIX view: <https://qlever.cs.uni-freiburg.de/materializedView/> "
+                        "SELECT ?n WHERE { SERVICE view:total { _:b view:column-n ?n } }";
+  CHECK(qlever_write_view(engine, "total", total, strlen(total), &error) == QLEVER_OK, "a count view is written");
+  CHECK(qlever_load_view(engine, "total", &error) == QLEVER_OK, "and loaded");
+  int before = first_value(engine, by_name);
+  CHECK(before > 0, "reading it by name answers the count");
+
+  const char* add = "INSERT DATA { GRAPH <http://example.org/g> { <http://example.org/new> <http://example.org/p> <http://example.org/o> } }";
+  CHECK(qlever_update(engine, add, strlen(add), &json, &error) == QLEVER_OK, "a subject is inserted");
+  qlever_free(json);
+  json = NULL;
+  CHECK(first_value(engine, total) == before + 1, "the view's own query sees the insert, not the stored count");
+  CHECK(first_value(engine, by_name) == before, "reading the view by name still answers its stored count");
+
+  const char* remove = "DELETE DATA { GRAPH <http://example.org/g> { <http://example.org/new> <http://example.org/p> <http://example.org/o> } }";
+  CHECK(qlever_update(engine, remove, strlen(remove), &json, &error) == QLEVER_OK, "the subject is deleted");
+  qlever_free(json);
+  json = NULL;
+  CHECK(first_value(engine, total) == before, "the view's own query sees the delete");
 
   qlever_close(engine);
   engine = NULL;
