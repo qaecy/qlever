@@ -179,10 +179,11 @@ class QueryExecutionContext
     disableCaching_ = disableCaching;
   }
 
-  // If materialized view rewriting is active. The global configuration is
-  // already taken into account by the return value.
+  // If materialized view rewriting is active. The global configuration and the
+  // presence of delta triples (a view is a snapshot of the index) are already
+  // taken into account by the return value.
   bool disableMaterializedViewRewriting() const {
-    return disableMaterializedViewRewriting_;
+    return disableMaterializedViewRewriting_ || !snapshotHasNoDelta();
   }
 
   // Set this to `true` to enforce materialized view rewriting to be disabled.
@@ -248,6 +249,13 @@ class QueryExecutionContext
   }
 
  private:
+  // Unset counts (a snapshot held by reference) count as "may have delta".
+  bool snapshotHasNoDelta() const {
+    const auto& counts = locatedTriplesState().counts_;
+    return counts.has_value() && counts->triplesInserted_ == 0 &&
+           counts->triplesDeleted_ == 0;
+  }
+
   // Helper functions to avoid including `global/RuntimeParameters.h` in this
   // header.
   static bool areWebSocketUpdatesEnabled();

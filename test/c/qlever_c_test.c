@@ -61,6 +61,21 @@ static int counted(const qlever_engine* engine, int expected) {
   return status == QLEVER_OK && strstr(out.data, needle) != NULL;
 }
 
+static int first_value(const qlever_engine* engine, const char* sparql) {
+  buffer out = {0};
+  if (ask(engine, sparql, "sparql-json", &out, NULL) != QLEVER_OK) return -1;
+  const char* at = strstr(out.data, "\"value\":\"");
+  return at == NULL ? -1 : atoi(at + strlen("\"value\":\""));
+}
+
+static int rows(const qlever_engine* engine, const char* sparql) {
+  buffer out = {0};
+  if (ask(engine, sparql, "tsv", &out, NULL) != QLEVER_OK) return -1;
+  int lines = 0;
+  for (const char* at = out.data; *at != '\0'; at++) lines += *at == '\n';
+  return lines - 1;
+}
+
 int main(int argc, char** argv) {
   if (argc != 3) {
     fprintf(stderr, "usage: %s <index base name> <scratch dir>\n", argv[0]);
@@ -142,9 +157,46 @@ int main(int argc, char** argv) {
   qlever_free(error);
   error = NULL;
 
+  const char* total = "SELECT (COUNT(DISTINCT ?s) AS ?n) WHERE { GRAPH ?g { ?s <http://example.org/p> ?o } }";
+  const char* by_name = "PREFIX view: <https://qlever.cs.uni-freiburg.de/materializedView/> "
+                        "SELECT ?n WHERE { SERVICE view:total { _:b view:column-n ?n } }";
+  CHECK(qlever_write_view(engine, "total", total, strlen(total), &error) == QLEVER_OK, "a count view is written");
+  CHECK(qlever_load_view(engine, "total", &error) == QLEVER_OK, "and loaded");
+  int before = first_value(engine, by_name);
+  CHECK(before > 0, "reading it by name answers the count");
+
+  const char* pairs_text = "SELECT ?s ?o WHERE { GRAPH ?g { ?s <http://example.org/p> ?o } }";
+  int pairs_before = rows(engine, pairs_text);
+  CHECK(pairs_before > 0, "the query a loaded view covers answers rows");
+
+  const char* add = "INSERT DATA { GRAPH <http://example.org/g> { <http://example.org/new> <http://example.org/p> <http://example.org/o> } }";
+  CHECK(qlever_update(engine, add, strlen(add), &json, &error) == QLEVER_OK, "a subject is inserted");
+  qlever_free(json);
+  json = NULL;
+  CHECK(first_value(engine, total) == before + 1, "the view's own query sees the insert, not the stored count");
+  CHECK(first_value(engine, by_name) == before, "reading the view by name still answers its stored count");
+
+  CHECK(rows(engine, pairs_text) == pairs_before + 1, "the query a loaded view covers sees the insert");
+
+  const char* remove = "DELETE DATA { GRAPH <http://example.org/g> { <http://example.org/s0> <http://example.org/p> <http://example.org/o0> . <http://example.org/s1> <http://example.org/p> <http://example.org/o1> } }";
+  CHECK(qlever_update(engine, remove, strlen(remove), &json, &error) == QLEVER_OK, "two indexed subjects are deleted");
+  qlever_free(json);
+  json = NULL;
+  CHECK(first_value(engine, total) == before - 1, "the view's own query sees the deletes");
+  CHECK(first_value(engine, by_name) == before, "reading the view by name still answers its stored count after the deletes");
+  CHECK(rows(engine, pairs_text) == pairs_before - 1, "the query a loaded view covers sees the deletes");
+
+  CHECK(qlever_rebuild(engine, "none", &json, &error) == QLEVER_OK, "a rebuild merges the delta again");
+  qlever_free(json);
+  json = NULL;
+  CHECK(qlever_write_view(engine, "total", total, strlen(total), &error) == QLEVER_OK, "the count view is rewritten");
+  CHECK(qlever_load_view(engine, "total", &error) == QLEVER_OK, "and loaded again");
+  CHECK(first_value(engine, total) == before - 1, "its own query answers the current count at delta 0");
+  CHECK(first_value(engine, by_name) == before - 1, "and reading it by name answers the same");
+
   qlever_close(engine);
   engine = NULL;
-  CHECK(qlever_open(base, 1.0, 1, &engine, &error) == QLEVER_OK && counted(engine, 13), "a reopened index keeps every write");
+  CHECK(qlever_open(base, 1.0, 1, &engine, &error) == QLEVER_OK && counted(engine, 12), "a reopened index keeps every write");
   qlever_close(engine);
   qlever_close(NULL);
   qlever_free(NULL);
