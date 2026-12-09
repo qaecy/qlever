@@ -33,7 +33,8 @@ typedef struct qlever_engine qlever_engine;
 
 typedef enum qlever_status {
   QLEVER_OK = 0,
-  /* An invalid argument: a query or data file that does not parse, a view the engine cannot materialize, an unknown format or keep-previous policy. */
+  /* An invalid argument: a query or data file that does not parse, a view the
+     engine cannot materialize, an unknown format or keep-previous policy. */
   QLEVER_INVALID = 1,
   /* A query ran past its deadline and was cancelled. */
   QLEVER_TIMEOUT = 2,
@@ -63,8 +64,8 @@ void qlever_close(qlever_engine* engine);
    positive `timeout_ms` cancels the query once it has passed. */
 qlever_status qlever_query(const qlever_engine* engine, const char* sparql,
                            size_t sparql_length, const char* format,
-                           uint64_t timeout_ms, qlever_sink sink,
-                           void* context, char** error);
+                           uint64_t timeout_ms, qlever_sink sink, void* context,
+                           char** error);
 
 /* A SPARQL UPDATE applied atomically; `*json` holds the delta counts before
    and after. */
@@ -87,6 +88,18 @@ qlever_status qlever_counts(const qlever_engine* engine, char** json,
    `most-recent-only`, `original-and-most-recent`. */
 qlever_status qlever_rebuild(qlever_engine* engine, const char* keep_previous,
                              char** json, char** error);
+
+/* Write a copy of the index, update layer included, at `target_base_name` with
+   every occurrence of `source_id` in a word replaced by `target_id`; queries
+   and writes continue meanwhile. The copy has no update layer and no views.
+   `*json` holds `baseName`, `wordsRenamed`, `wordsMerged`, `triples` and
+   `buildMs`. A refused clone (empty or equal ids, a target that exists, a text
+   index, an id inside an encoded-IRI prefix or a special word) is
+   `QLEVER_INVALID` and writes nothing; a clone while a rebuild or clone runs is
+   `QLEVER_FAILED`. */
+qlever_status qlever_clone(qlever_engine* engine, const char* target_base_name,
+                           const char* source_id, const char* target_id,
+                           char** json, char** error);
 
 qlever_status qlever_write_view(qlever_engine* engine, const char* name,
                                 const char* sparql, size_t sparql_length,

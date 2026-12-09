@@ -83,6 +83,15 @@ pub fn rebuild(
     ffi::rebuild(&engine.handle, keep_token(keep_previous))
 }
 
+pub fn clone_index(
+    engine: &Engine,
+    target_base_name: &Path,
+    source_id: &str,
+    target_id: &str,
+) -> Result<Value, Error> {
+    ffi::clone_index(&engine.handle, target_base_name, source_id, target_id)
+}
+
 pub fn write_view(
     engine: &Engine,
     name: &str,

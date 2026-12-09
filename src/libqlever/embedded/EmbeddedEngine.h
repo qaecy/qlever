@@ -72,12 +72,23 @@ class EmbeddedEngine {
   // already running.
   nlohmann::json rebuild(const std::string& keepPrevious);
 
+  // Write a copy of the index, delta triples included, to `targetBaseName`
+  // with every occurrence of `sourceId` in a word replaced by `targetId`. The
+  // copy has no delta layer and no materialized views. Queries and writes
+  // continue meanwhile. Throws `std::invalid_argument` if the clone is
+  // refused, and `std::runtime_error` if a rebuild or clone is already running.
+  nlohmann::json clone(const std::string& targetBaseName,
+                       const std::string& sourceId,
+                       const std::string& targetId);
+
   void writeView(const std::string& name, std::string sparql);
   void loadView(const std::string& name) const;
 
   const std::string& baseName() const { return baseName_; }
 
  private:
+  friend struct EmbeddedEngineTestAccess;
+
   std::string baseName_;
   Qlever qlever_;
   std::mutex writeMutex_;

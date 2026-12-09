@@ -3,8 +3,6 @@
 //  You may not use this file except in compliance with the Apache 2.0 License,
 //  which can be found in the `LICENSE` file at the root of the QLever project.
 
-#include "libqlever/c/qlever.h"
-
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -13,6 +11,7 @@
 #include <string>
 #include <string_view>
 
+#include "libqlever/c/qlever.h"
 #include "libqlever/embedded/EmbeddedEngine.h"
 #include "parser/MaterializedViewQuery.h"
 #include "util/CancellationHandle.h"
@@ -94,14 +93,15 @@ std::string text(const char* value, size_t length) {
 
 extern "C" {
 
-uint32_t qlever_abi_version(void) { return 1; }
+uint32_t qlever_abi_version(void) { return 2; }
 
 qlever_status qlever_open(const char* base_name, double memory_gb,
                           int persist_updates, qlever_engine** engine,
                           char** error) {
   return guarded(error, [&] {
     if (engine == nullptr) {
-      throw std::invalid_argument("qlever_open needs somewhere to put the engine");
+      throw std::invalid_argument(
+          "qlever_open needs somewhere to put the engine");
     }
     *engine = new qlever_engine{qlever::embedded::EmbeddedEngine{
         text(base_name), memory_gb, persist_updates != 0}};
@@ -112,8 +112,8 @@ void qlever_close(qlever_engine* engine) { delete engine; }
 
 qlever_status qlever_query(const qlever_engine* engine, const char* sparql,
                            size_t sparql_length, const char* format,
-                           uint64_t timeout_ms, qlever_sink sink,
-                           void* context, char** error) {
+                           uint64_t timeout_ms, qlever_sink sink, void* context,
+                           char** error) {
   return guarded(error, [&] {
     engine->engine.query(
         text(sparql, sparql_length), text(format),
@@ -149,8 +149,16 @@ qlever_status qlever_counts(const qlever_engine* engine, char** json,
 
 qlever_status qlever_rebuild(qlever_engine* engine, const char* keep_previous,
                              char** json, char** error) {
+  return answered(json, error,
+                  [&] { return engine->engine.rebuild(text(keep_previous)); });
+}
+
+qlever_status qlever_clone(qlever_engine* engine, const char* target_base_name,
+                           const char* source_id, const char* target_id,
+                           char** json, char** error) {
   return answered(json, error, [&] {
-    return engine->engine.rebuild(text(keep_previous));
+    return engine->engine.clone(text(target_base_name), text(source_id),
+                                text(target_id));
   });
 }
 

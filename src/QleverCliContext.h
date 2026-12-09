@@ -21,9 +21,10 @@
 #include "global/RuntimeParameters.h"
 #include "index/DeltaTriples.h"
 #include "index/Index.h"
+#include "index/IndexCloner.h"
 #include "index/IndexImpl.h"
-#include "index/LocalVocab.h"
 #include "index/IndexRebuilder.h"
+#include "index/LocalVocab.h"
 #include "index/TextIndexBuilder.h"
 #include "libqlever/Qlever.h"
 #include "libqlever/QleverTypes.h"
@@ -99,10 +100,10 @@ class QleverCliContext {
     // This context owns both by value and outlives every QEC it creates, so we
     // hand out non-owning aliasing `shared_ptr`s (empty owner => no deleter).
     auto qecPtr = std::make_shared<QueryExecutionContext>(
-        std::shared_ptr<const Index>(std::shared_ptr<void>{}, &index_),
-        &cache_, allocator_, sortPerformanceEstimator_, &namedResultCache_,
-        std::shared_ptr<MaterializedViewsManager>(
-            std::shared_ptr<void>{}, &materializedViewsManager_));
+        std::shared_ptr<const Index>(std::shared_ptr<void>{}, &index_), &cache_,
+        allocator_, sortPerformanceEstimator_, &namedResultCache_,
+        std::shared_ptr<MaterializedViewsManager>(std::shared_ptr<void>{},
+                                                  &materializedViewsManager_));
     auto parsedQuery = SparqlParser::parseQuery(
         &index_.getImpl().encodedIriManager(), std::move(query), {});
     auto handle = std::make_shared<ad_utility::CancellationHandle<>>();
@@ -112,7 +113,8 @@ class QleverCliContext {
     qet.isRoot() = true;
 
     auto qetPtr = std::make_shared<QueryExecutionTree>(std::move(qet));
-    return {qetPtr, std::move(qecPtr), std::move(parsedQuery), std::move(handle)};
+    return {qetPtr, std::move(qecPtr), std::move(parsedQuery),
+            std::move(handle)};
   }
 
   // A consumer of serialized result chunks. See `queryToSink`.
@@ -214,8 +216,8 @@ class QleverCliContext {
     return index_.encodedIriManager();
   }
 
-  // Apply an arbitrary run of insert/delete batches to the delta triples under a
-  // SINGLE `modify` call, then consolidate, persist and publish exactly once.
+  // Apply an arbitrary run of insert/delete batches to the delta triples under
+  // a SINGLE `modify` call, then consolidate, persist and publish exactly once.
   //
   // WHY THIS EXISTS: every `DeltaTriplesManager::modify` call does four things
   // that are O(whole delta) rather than O(batch) — consolidate the located
@@ -223,15 +225,15 @@ class QleverCliContext {
   // augmented block metadata, and deep-copy the located-triples state for a new
   // snapshot. The `write`/`delete` commands feed the parser one
   // `DEFAULT_PARSER_BUFFER_SIZE` (10 MB) block at a time, so calling
-  // `insertTriples`/`deleteTriples` per block paid all four per block. That made
-  // a multi-block input O(blocks × delta), and — the actual bug — it made the
-  // command NON-ATOMIC: a parse error in block N had already committed blocks
-  // 0..N-1 to `.update-triples`, so the caller got a non-zero exit and an error
-  // on stderr while part of its input was silently persisted.
+  // `insertTriples`/`deleteTriples` per block paid all four per block. That
+  // made a multi-block input O(blocks × delta), and — the actual bug — it made
+  // the command NON-ATOMIC: a parse error in block N had already committed
+  // blocks 0..N-1 to `.update-triples`, so the caller got a non-zero exit and
+  // an error on stderr while part of its input was silently persisted.
   //
   // Callers must use `Consolidate::No` for the individual batches inside `fn`;
-  // the one required `consolidateAll()` happens here, before `modify` updates the
-  // augmented metadata (which requires consolidated blocks).
+  // the one required `consolidateAll()` happens here, before `modify` updates
+  // the augmented metadata (which requires consolidated blocks).
   void withDeltaTriples(const std::function<void(DeltaTriples&)>& fn) {
     index_.deltaTriplesManager().modify<void>(
         std::function<void(DeltaTriples&)>([&fn](DeltaTriples& deltaTriples) {
@@ -242,12 +244,13 @@ class QleverCliContext {
 
   // NOTE: the single-batch `insertTriples(triples, localVocab)` and
   // `deleteTriples(triples, localVocab)` wrappers were REMOVED in favour of
-  // `withDeltaTriples` above. Each was one `modify` call, so calling either in a
-  // loop — which is what `write`/`delete` did, once per 10 MB parser block — paid
-  // four O(delta) costs per block and persisted each block as it went, making a
-  // multi-block write non-atomic. Do not reintroduce them: a caller that wants
-  // several batches wants one `withDeltaTriples`, and a caller that wants exactly
-  // one batch gets the same thing with a single `Consolidate::No` call inside.
+  // `withDeltaTriples` above. Each was one `modify` call, so calling either in
+  // a loop — which is what `write`/`delete` did, once per 10 MB parser block —
+  // paid four O(delta) costs per block and persisted each block as it went,
+  // making a multi-block write non-atomic. Do not reintroduce them: a caller
+  // that wants several batches wants one `withDeltaTriples`, and a caller that
+  // wants exactly one batch gets the same thing with a single `Consolidate::No`
+  // call inside.
 
   void binaryRebuild(const std::string& indexBaseName,
                      const std::string& outputBaseName = "") {
@@ -261,6 +264,18 @@ class QleverCliContext {
     qlever::materializeToIndex(index_.getImpl(), outBase, currentSnapshot,
                                localVocabCopy, ownedBlocks, handle,
                                logFileName);
+  }
+
+  qlever::CloneResult cloneIndex(const std::string& targetBaseName,
+                                 const std::string& sourceId,
+                                 const std::string& targetId) {
+    auto handle = std::make_shared<ad_utility::CancellationHandle<>>();
+    auto [snapshot, localVocab, ownedBlocks] =
+        index_.deltaTriplesManager()
+            .getCurrentLocatedTriplesSharedStateWithVocab();
+    return qlever::cloneIndexWithRenamedId(
+        index_.getImpl(), targetBaseName, sourceId, targetId, snapshot,
+        localVocab, ownedBlocks, index_.memoryLimitIndexBuilding(), handle);
   }
 
   // Return the current delta triple counts (inserted, deleted).
@@ -332,10 +347,10 @@ class QleverCliContext {
   std::shared_ptr<QueryExecutionContext> createQec() const {
     // Non-owning aliasing `shared_ptr`s; see `parseAndPlanQuery` for details.
     return std::make_shared<QueryExecutionContext>(
-        std::shared_ptr<const Index>(std::shared_ptr<void>{}, &index_),
-        &cache_, allocator_, sortPerformanceEstimator_, &namedResultCache_,
-        std::shared_ptr<MaterializedViewsManager>(
-            std::shared_ptr<void>{}, &materializedViewsManager_));
+        std::shared_ptr<const Index>(std::shared_ptr<void>{}, &index_), &cache_,
+        allocator_, sortPerformanceEstimator_, &namedResultCache_,
+        std::shared_ptr<MaterializedViewsManager>(std::shared_ptr<void>{},
+                                                  &materializedViewsManager_));
   }
 
   static void buildIndex(IndexBuilderConfig config) {

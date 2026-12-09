@@ -5,6 +5,7 @@
 // UFR = University of Freiburg, Chair of Algorithms and Data Structures
 
 #include <absl/cleanup/cleanup.h>
+#include <absl/strings/str_replace.h>
 #include <gmock/gmock.h>
 
 #include <memory>
@@ -23,6 +24,7 @@
 #include "index/DeltaTriples.h"
 #include "index/IndexImpl.h"
 #include "libqlever/Qlever.h"
+#include "libqlever/embedded/EmbeddedEngine.h"
 #include "parser/SparqlParser.h"
 #include "util/BlankNodeManager.h"
 #include "util/FilesystemHelpers.h"
@@ -54,7 +56,40 @@ EngineConfig buildTestIndex(std::string_view turtleContents,
   Qlever::buildIndex(config);
   return EngineConfig{config};
 }
+
+// The names of the files in the directory of `baseName` that belong to an
+// index of that base name.
+std::vector<std::string> indexFilesAt(const std::string& baseName) {
+  ql::filesystem::path base{baseName};
+  auto directory = base.parent_path().empty() ? ql::filesystem::path{"."}
+                                              : base.parent_path();
+  std::vector<std::string> names;
+  for (const auto& entry : ql::filesystem::directory_iterator(directory)) {
+    auto name = entry.path().filename().string();
+    if (name.rfind(base.filename().string(), 0) == 0) names.push_back(name);
+  }
+  return names;
+}
+
+// Remove the index files of `baseName` (and of names that extend it).
+void removeIndexFilesAt(const std::string& baseName) {
+  ql::filesystem::path base{baseName};
+  auto directory = base.parent_path().empty() ? ql::filesystem::path{"."}
+                                              : base.parent_path();
+  for (const auto& name : indexFilesAt(baseName)) {
+    ql::filesystem::remove(directory / name);
+  }
+}
 }  // namespace
+
+namespace qlever::embedded {
+// Reaches the lock a rebuild or clone holds, so a test can hold it.
+struct EmbeddedEngineTestAccess {
+  static std::mutex& rebuildMutex(EmbeddedEngine& engine) {
+    return engine.rebuildMutex_;
+  }
+};
+}  // namespace qlever::embedded
 
 // _____________________________________________________________________________
 TEST(LibQlever, buildIndexAndRunQuery) {
@@ -844,6 +879,131 @@ TEST(LibQlever, vacuumDeltaTriples) {
 }
 
 // _____________________________________________________________________________
+// A clone of an index with delta triples answers the same queries as the
+// source, with the renamed id in place of the source id (also inside literals).
+TEST(LibQlever, cloneIndexToDisk) {
+  auto config = buildTestIndex(
+      "<http://x/src1/a> <http://x/p> <http://x/src1/b> .\n"
+      "<http://x/src1/a> <http://x/q> \"name src1\" .");
+  config.persistUpdates_ = false;
+  Qlever engine{config};
+  applyUpdateToEngine(
+      engine,
+      "INSERT DATA { <http://x/src1/c> <http://x/p> <http://x/src1/a> . "
+      "<http://x/src1/c> <http://x/q> \"other src1\" }");
+  applyUpdateToEngine(engine,
+                      "DELETE DATA { <http://x/src1/a> <http://x/p> "
+                      "<http://x/src1/b> }");
+
+  std::string targetBase = absl::StrCat(config.baseName_, ".clone");
+  removeIndexFilesAt(targetBase);
+  absl::Cleanup removeTarget{[&targetBase] { removeIndexFilesAt(targetBase); }};
+  auto handle = std::make_shared<ad_utility::CancellationHandle<>>();
+  auto snapshot = engine.indexAndViewsSnapshot();
+  auto result = engine.cloneIndexToDisk(snapshot->index_, targetBase, "src1",
+                                        "dst2", handle);
+  EXPECT_GT(result.wordsRenamed_, 0u);
+
+  EngineConfig targetConfig = config;
+  targetConfig.baseName_ = targetBase;
+  Qlever target{targetConfig};
+
+  auto sourceAnswer = [&](std::string query) {
+    return engine.query(query, ad_utility::MediaType::tsv);
+  };
+  auto targetAnswer = [&](std::string query) {
+    return target.query(query, ad_utility::MediaType::tsv);
+  };
+  auto renamed = [](std::string text) {
+    return absl::StrReplaceAll(text, {{"src1", "dst2"}});
+  };
+
+  std::string all = "SELECT * WHERE { ?s ?p ?o } ORDER BY ?s ?p ?o";
+  EXPECT_EQ(renamed(sourceAnswer(all)), targetAnswer(all));
+  EXPECT_THAT(targetAnswer(all), Not(HasSubstr("src1")));
+  EXPECT_THAT(targetAnswer(all), HasSubstr("http://x/dst2/c"));
+
+  auto literals = [](std::string id) {
+    return absl::StrCat(
+        "SELECT ?s (STR(?o) AS ?t) WHERE { ?s <http://x/q> ?o "
+        "FILTER(CONTAINS(STR(?o), \"",
+        id, "\")) } ORDER BY ?s");
+  };
+  EXPECT_EQ(renamed(sourceAnswer(literals("src1"))),
+            targetAnswer(literals("dst2")));
+  EXPECT_THAT(targetAnswer(literals("dst2")), HasSubstr("name dst2"));
+  EXPECT_EQ(targetAnswer(literals("src1")), "?s\t?t\n");
+
+  std::string count = "SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }";
+  EXPECT_EQ(targetAnswer(count), "?n\n3\n");
+  EXPECT_EQ(result.numTriplesNormal_, 3u);
+
+  // A target that exists is refused and left as it was.
+  EXPECT_THROW(engine.cloneIndexToDisk(snapshot->index_, targetBase, "src1",
+                                       "dst3", handle),
+               std::invalid_argument);
+  EXPECT_EQ(targetAnswer(count), "?n\n3\n");
+  EXPECT_THAT(targetAnswer(all), HasSubstr("http://x/dst2/c"));
+
+  // The other refusals write nothing.
+  auto refused = targetBase + "2";
+  EXPECT_THROW(
+      engine.cloneIndexToDisk(snapshot->index_, refused, "", "dst2", handle),
+      std::invalid_argument);
+  EXPECT_THAT(indexFilesAt(refused), IsEmpty());
+  EXPECT_THROW(engine.cloneIndexToDisk(snapshot->index_, refused, "src1",
+                                       "src1", handle),
+               std::invalid_argument);
+  EXPECT_THAT(indexFilesAt(refused), IsEmpty());
+  EXPECT_THROW(
+      engine.cloneIndexToDisk(snapshot->index_, refused, "src1", "", handle),
+      std::invalid_argument);
+  EXPECT_THAT(indexFilesAt(refused), IsEmpty());
+}
+
+// _____________________________________________________________________________
+// A clone through `EmbeddedEngine` reports every key, and is refused while a
+// rebuild or clone holds the engine's lock, writing nothing.
+TEST(LibQlever, embeddedEngineCloneReportsAndRefusesWhileBusy) {
+  auto config = buildTestIndex(
+      "<http://x/src1/a> <http://x/p> <http://x/src1/b> .\n"
+      "<http://x/src1/a> <http://x/q> \"name src1\" .");
+  embedded::EmbeddedEngine engine{config.baseName_, 1.0, false};
+  std::string targetBase = absl::StrCat(config.baseName_, ".clone");
+  auto busyTarget = absl::StrCat(config.baseName_, ".busy");
+  removeIndexFilesAt(targetBase);
+  removeIndexFilesAt(busyTarget);
+  absl::Cleanup removeTargets{[&] {
+    removeIndexFilesAt(targetBase);
+    removeIndexFilesAt(busyTarget);
+  }};
+
+  auto cloned = engine.clone(targetBase, "src1", "dst2");
+  EXPECT_EQ(cloned.size(), 5u);
+  for (const char* key :
+       {"baseName", "wordsRenamed", "wordsMerged", "triples", "buildMs"}) {
+    EXPECT_TRUE(cloned.contains(key)) << key;
+  }
+  EXPECT_EQ(cloned["baseName"], targetBase);
+  EXPECT_EQ(cloned["triples"], 2);
+  EXPECT_GT(cloned["wordsRenamed"].get<size_t>(), 0u);
+  EXPECT_TRUE(cloned["wordsMerged"].is_number_unsigned());
+  EXPECT_TRUE(cloned["buildMs"].is_number_integer());
+
+  {
+    std::lock_guard busy{
+        embedded::EmbeddedEngineTestAccess::rebuildMutex(engine)};
+    AD_EXPECT_THROW_WITH_MESSAGE(
+        engine.clone(busyTarget, "src1", "dst3"),
+        ::testing::HasSubstr("A rebuild or clone of " + config.baseName_ +
+                             " is already in progress"));
+  }
+  EXPECT_THAT(indexFilesAt(busyTarget), IsEmpty());
+  // Once the lock is free again the same clone goes through.
+  EXPECT_NO_THROW(engine.clone(busyTarget, "src1", "dst3"));
+}
+
+// _____________________________________________________________________________
 // The non-`const` getter for the allocator yields a mutable reference to the
 // allocator of the engine, so that memory allocated through it counts towards
 // the engine's memory limit, which the `const` getter observes.
@@ -947,10 +1107,10 @@ TEST(Qlever, makeIndexRebuildConfig) {
 // _____________________________________________________________________________
 TEST(LibQlever, enginesKeepTheirOwnCacheLimits) {
   using ad_utility::MemorySize;
-  auto first = std::make_unique<Qlever>(
-      buildTestIndex("<s> <p> <o> .", ".first"));
-  auto second = std::make_unique<Qlever>(
-      buildTestIndex("<s> <p> <o> .", ".second"));
+  auto first =
+      std::make_unique<Qlever>(buildTestIndex("<s> <p> <o> .", ".first"));
+  auto second =
+      std::make_unique<Qlever>(buildTestIndex("<s> <p> <o> .", ".second"));
   auto firstMax = first->cache().getMaxSize();
   auto secondMax = second->cache().getMaxSize();
 

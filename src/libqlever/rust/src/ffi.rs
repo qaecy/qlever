@@ -9,7 +9,7 @@ use std::ptr::NonNull;
 
 // The `qlever.h` revision these bindings were written against.
 pub(crate) fn expected_abi() -> u32 {
-    1
+    2
 }
 
 #[repr(C)]
@@ -47,6 +47,14 @@ pub(crate) struct Functions {
     ) -> Status,
     counts: unsafe extern "C" fn(*const RawEngine, *mut *mut c_char, *mut *mut c_char) -> Status,
     rebuild: unsafe extern "C" fn(*mut RawEngine, *const c_char, *mut *mut c_char, *mut *mut c_char) -> Status,
+    clone: unsafe extern "C" fn(
+        *mut RawEngine,
+        *const c_char,
+        *const c_char,
+        *const c_char,
+        *mut *mut c_char,
+        *mut *mut c_char,
+    ) -> Status,
     write_view: unsafe extern "C" fn(*mut RawEngine, *const c_char, *const c_char, usize, *mut *mut c_char) -> Status,
     load_view: unsafe extern "C" fn(*const RawEngine, *const c_char, *mut *mut c_char) -> Status,
     free: unsafe extern "C" fn(*mut c_char),
@@ -82,6 +90,7 @@ pub(crate) fn loaded(path: &Path) -> Result<(libloading::Library, Functions), Er
         write_file: symbol(&library, b"qlever_write_file\0")?,
         counts: symbol(&library, b"qlever_counts\0")?,
         rebuild: symbol(&library, b"qlever_rebuild\0")?,
+        clone: symbol(&library, b"qlever_clone\0")?,
         write_view: symbol(&library, b"qlever_write_view\0")?,
         load_view: symbol(&library, b"qlever_load_view\0")?,
         free: symbol(&library, b"qlever_free\0")?,
@@ -267,6 +276,29 @@ pub(crate) fn rebuild(
     let (mut json, mut error): (*mut c_char, *mut c_char) = (std::ptr::null_mut(), std::ptr::null_mut());
     // SAFETY: `keep` is NUL-terminated and outlives the call; `json` and `error` are valid out-pointers.
     let status = unsafe { (handle.functions.rebuild)(handle.raw.as_ptr(), keep.as_ptr(), &mut json, &mut error) };
+    answered(&handle.functions, status, json, error)
+}
+
+pub(crate) fn clone_index(
+    handle: &Handle,
+    target_base_name: &Path,
+    source_id: &str,
+    target_id: &str,
+) -> Result<serde_json::Value, Error> {
+    let target = c_string(&target_base_name.to_string_lossy())?;
+    let (source, renamed) = (c_string(source_id)?, c_string(target_id)?);
+    let (mut json, mut error): (*mut c_char, *mut c_char) = (std::ptr::null_mut(), std::ptr::null_mut());
+    // SAFETY: the three strings are NUL-terminated and outlive the call; `json` and `error` are valid out-pointers.
+    let status = unsafe {
+        (handle.functions.clone)(
+            handle.raw.as_ptr(),
+            target.as_ptr(),
+            source.as_ptr(),
+            renamed.as_ptr(),
+            &mut json,
+            &mut error,
+        )
+    };
     answered(&handle.functions, status, json, error)
 }
 
