@@ -31,6 +31,9 @@
 #include "global/RuntimeParameters.h"
 #include "index/DeltaTriples.h"
 #include "index/Index.h"
+#ifndef QLEVER_REDUCED_FEATURE_SET_FOR_CPP17
+#include "index/IndexCloner.h"
+#endif
 #include "index/IndexRebuilderTypes.h"
 #include "index/IndexSwap.h"
 #include "index/InputFileSpecification.h"
@@ -726,6 +729,15 @@ class Qlever {
   // `indexAndViewsSnapshot()` is to avoid a TOCTOU class of bugs.
   [[nodiscard]] RebuildResult rebuildIndexToDisk(
       Index& index, const IndexSwapConfig& config,
+      const ad_utility::SharedCancellationHandle& handle) const;
+
+  // Write a copy of `index` (including its delta triples) to `targetBaseName`
+  // in which every occurrence of `sourceId` in a word is replaced by
+  // `targetId`; see `cloneIndexWithRenamedId`. Read-only on `index`; throws
+  // `std::invalid_argument` if the clone is refused.
+  CloneResult cloneIndexToDisk(
+      Index& index, const std::string& targetBaseName,
+      std::string_view sourceId, std::string_view targetId,
       const ad_utility::SharedCancellationHandle& handle) const;
 
   // Remap the delta triples that accumulated on the old `index` (which has to

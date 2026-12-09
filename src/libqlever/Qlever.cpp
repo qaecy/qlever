@@ -26,6 +26,9 @@
 #include "engine/UpdateMetadata.h"
 #include "global/Constants.h"
 #include "global/FileSuffixConstants.h"
+#ifndef QLEVER_REDUCED_FEATURE_SET_FOR_CPP17
+#include "index/IndexCloner.h"
+#endif
 #include "index/IndexImpl.h"
 #include "index/IndexRebuilder.h"
 #include "index/TextIndexBuilder.h"
@@ -624,6 +627,19 @@ Qlever::RebuildResult Qlever::rebuildIndexToDisk(
   newManager.setOnDiskBase(indexBaseName);
   return {std::move(currentSnapshot), std::move(mapping),
           std::move(indexAndViews)};
+}
+
+// ___________________________________________________________________________
+CloneResult Qlever::cloneIndexToDisk(
+    Index& index, const std::string& targetBaseName, std::string_view sourceId,
+    std::string_view targetId,
+    const ad_utility::SharedCancellationHandle& handle) const {
+  auto [snapshot, localVocab, ownedBlocks] =
+      index.deltaTriplesManager()
+          .getCurrentLocatedTriplesSharedStateWithVocab();
+  return cloneIndexWithRenamedId(index.getImpl(), targetBaseName, sourceId,
+                                 targetId, snapshot, localVocab, ownedBlocks,
+                                 index.memoryLimitIndexBuilding(), handle);
 }
 
 // ___________________________________________________________________________

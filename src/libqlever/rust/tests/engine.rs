@@ -4,7 +4,9 @@
 // Against the real libqlever_c and qlever-cli, so these run in the qlever toolchain container (see README.md):
 // QLEVER_C_LIBRARY and QLEVER_CLI name them.
 
-use qlever_embedded::{Error, KeepPrevious, counts, load, load_view, open, query, rebuild, update, write_file, write_view};
+use qlever_embedded::{
+    Error, KeepPrevious, clone_index, counts, load, load_view, open, query, rebuild, update, write_file, write_view,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -87,7 +89,10 @@ fn an_open_index_answers_writes_rebuilds_and_reopens() {
     assert_eq!(count(&open(&library, &base, 1.0, true).unwrap()), 12);
 }
 
-fn first_number(engine: &qlever_embedded::Engine, sparql: &str) -> u64 {
+fn first_number(
+    engine: &qlever_embedded::Engine,
+    sparql: &str,
+) -> u64 {
     let parsed: serde_json::Value = serde_json::from_str(&answer(engine, sparql, "sparql-json").unwrap()).unwrap();
     parsed["results"]["bindings"][0]["n"]["value"].as_str().unwrap().parse().unwrap()
 }
@@ -106,6 +111,46 @@ fn a_loaded_view_does_not_answer_its_own_query_once_the_index_has_delta_triples(
     update(&engine, "INSERT DATA { GRAPH <http://example.org/g> { <http://example.org/new> <http://example.org/p> <http://example.org/o> } }").unwrap();
     assert_eq!(first_number(&engine, total), 11);
     assert_eq!(first_number(&engine, by_name), 10);
+}
+
+#[test]
+#[ignore = "needs libqlever_c and qlever-cli: run in the qlever toolchain container"]
+fn an_open_index_clones_under_a_renamed_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library();
+    let engine = open(&library, &index(dir.path()), 1.0, true).unwrap();
+    update(&engine, "INSERT DATA { GRAPH <http://example.org/g> { <http://example.org/s3/extra> <http://example.org/p> <http://example.org/y> } }").unwrap();
+    let target = dir.path().join("cloned");
+    let cloned = clone_index(&engine, &target, "s3", "t3").unwrap();
+    let keys: std::collections::BTreeSet<&str> = cloned.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(keys, ["baseName", "buildMs", "triples", "wordsMerged", "wordsRenamed"].into_iter().collect());
+    assert_eq!(cloned["baseName"], target.to_str().unwrap());
+    assert_eq!(cloned["triples"], 11);
+    assert!(cloned["wordsRenamed"].as_u64().unwrap() > 0);
+    assert!(cloned["wordsMerged"].is_u64());
+    assert!(cloned["buildMs"].is_u64());
+    let copy = open(&library, &target, 1.0, true).unwrap();
+    assert_eq!(count(&copy), 11);
+    let named = |id: &str| format!("SELECT ?p WHERE {{ GRAPH ?g {{ <http://example.org/{id}> ?p ?o }} }}");
+    assert!(answer(&copy, &named("t3"), "tsv").unwrap().contains("<http://example.org/p>"));
+    assert!(!answer(&copy, &named("s3"), "tsv").unwrap().contains("<http://example.org/p>"));
+    assert!(answer(&copy, &named("t3/extra"), "tsv").unwrap().contains("<http://example.org/p>"));
+    assert!(!answer(&copy, &named("s3/extra"), "tsv").unwrap().contains("<http://example.org/p>"));
+    drop(copy);
+
+    let files_at = |name: &str| {
+        std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().starts_with(name))
+            .count()
+    };
+    assert!(matches!(clone_index(&engine, &target, "s3", "t4"), Err(Error::Invalid(_))));
+    assert_eq!(count(&open(&library, &target, 1.0, true).unwrap()), 11);
+    let other = dir.path().join("other");
+    assert!(matches!(clone_index(&engine, &other, "s3", "s3"), Err(Error::Invalid(_))));
+    assert_eq!(files_at("other"), 0);
+    assert!(matches!(clone_index(&engine, &other, "", "t3"), Err(Error::Invalid(_))));
+    assert_eq!(files_at("other"), 0);
 }
 
 #[test]

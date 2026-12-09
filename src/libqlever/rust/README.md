@@ -9,7 +9,10 @@ ABI in `../c` (`qlever.h`), so the C interface and its Rust binding change toget
   status of each call becomes an `Error` (`Invalid`, `Timeout`, `Stopped`, `Failed`).
 - **API.** `open` replays the index's update layer once, and the `Engine` closes it when dropped. `query` streams the
   answer to a sink in chunks of about 1 MB; the sink returns `false` to stop. `update`, `write_file` and `rebuild` are
-  atomic; `counts`, `write_view`, `load_view`.
+  atomic; `counts`, `write_view`, `load_view`. `clone_index(engine, target_base_name, source_id, target_id)` writes a
+  copy of the index, update layer included, with every `source_id` in a word replaced by `target_id`; the copy has no
+  update layer and no views, and a refused clone is `Error::Invalid` with nothing written, and a clone while a rebuild or clone
+  runs fails with `Error::Failed`.
 - **jemalloc.** QLever links jemalloc, which a running process cannot load, so the host preloads it:
   `LD_PRELOAD=/usr/lib/<arch>-linux-gnu/libjemalloc.so.2`.
 

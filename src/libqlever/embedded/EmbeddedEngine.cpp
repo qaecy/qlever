@@ -222,8 +222,7 @@ json EmbeddedEngine::update(std::string sparql) {
 // _____________________________________________________________________________
 json EmbeddedEngine::writeFile(const std::string& path,
                                const std::string& format,
-                               const std::string& defaultGraph,
-                               bool isDelete) {
+                               const std::string& defaultGraph, bool isDelete) {
   Filetype filetype;
   if (format == "nq") {
     filetype = Filetype::NQuad;
@@ -280,8 +279,9 @@ json EmbeddedEngine::writeFile(const std::string& path,
       triples.reserve(batch->size());
       for (auto& triple : batch.value()) {
         triples.push_back(IdTriple<0>{std::array{
-            toId(std::move(triple.subject_)), toId(std::move(triple.predicate_)),
-            toId(std::move(triple.object_)), toId(std::move(triple.graphIri_))}});
+            toId(std::move(triple.subject_)),
+            toId(std::move(triple.predicate_)), toId(std::move(triple.object_)),
+            toId(std::move(triple.graphIri_))}});
       }
       if (isDelete) {
         deltaTriples.deleteTriples<DeltaTriples::Consolidate::No>(
@@ -314,7 +314,7 @@ json EmbeddedEngine::counts() const {
 json EmbeddedEngine::rebuild(const std::string& keepPrevious) {
   std::unique_lock rebuilding{rebuildMutex_, std::try_to_lock};
   if (!rebuilding.owns_lock()) {
-    throw std::runtime_error("A rebuild of " + baseName_ +
+    throw std::runtime_error("A rebuild or clone of " + baseName_ +
                              " is already in progress");
   }
   auto policy = keepPolicy(keepPrevious);
@@ -332,13 +332,33 @@ json EmbeddedEngine::rebuild(const std::string& keepPrevious) {
     // No update may land between the diff of the delta triples and the swap.
     std::lock_guard lock{writeMutex_};
     views.retireOnDiskFiles();
-    qlever_.swapInRebuiltIndex(index, std::move(built), handle, config,
-                               policy);
+    qlever_.swapInRebuiltIndex(index, std::move(built), handle, config, policy);
   }
   return json{{"baseName", config.newIndexTarget()},
               {"previous", config.oldIndexTarget()},
               {"buildMs", buildMs},
               {"totalMs", timer.msecs().count()}};
+}
+
+// _____________________________________________________________________________
+json EmbeddedEngine::clone(const std::string& targetBaseName,
+                           const std::string& sourceId,
+                           const std::string& targetId) {
+  std::unique_lock rebuilding{rebuildMutex_, std::try_to_lock};
+  if (!rebuilding.owns_lock()) {
+    throw std::runtime_error("A rebuild or clone of " + baseName_ +
+                             " is already in progress");
+  }
+  auto handle = std::make_shared<ad_utility::CancellationHandle<>>();
+  auto indexAndViews = qlever_.indexAndViewsSnapshot();
+  ad_utility::Timer timer{ad_utility::Timer::Started};
+  auto result = qlever_.cloneIndexToDisk(indexAndViews->index_, targetBaseName,
+                                         sourceId, targetId, handle);
+  return json{{"baseName", targetBaseName},
+              {"wordsRenamed", result.wordsRenamed_},
+              {"wordsMerged", result.wordsMerged_},
+              {"triples", result.numTriplesNormal_},
+              {"buildMs", timer.msecs().count()}};
 }
 
 // _____________________________________________________________________________

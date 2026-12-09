@@ -51,6 +51,11 @@
 #include "util/TransparentFunctors.h"
 #include "util/json.h"
 
+namespace qlever {
+// Defined in `index/IndexCloner.cpp`; gives it access to the index internals.
+struct IndexClonerAccess;
+}  // namespace qlever
+
 template <typename Comparator, size_t I = NumColumnsIndexBuilding>
 using ExternalSorter =
     ad_utility::CompressedExternalIdTableSorter<Comparator, I>;
@@ -682,6 +687,17 @@ class IndexImpl {
   FirstPermutationSorterAndInternalTriplesAsPso convertPartialToGlobalIds(
       BuildPartialVocabulariesResult& data, Func isQLeverInternalTriple);
 
+  // Create the two empty sorters (first permutation and internal triples as
+  // PSO) that the id triples of an index build are pushed to.
+  FirstPermutationSorterAndInternalTriplesAsPso makeEmptySorters() const;
+
+  // Write all permutations, the patterns and the statistics from the id
+  // triples in `sorters`. This is the part of `createFromFiles` that comes
+  // after the vocabulary and the id triples exist.
+  void createPermutationsFromSorters(
+      FirstPermutationSorterAndInternalTriplesAsPso& sorters,
+      size_t nextBlankNodeIndex, Id hasPatternId, Id internalGraphId);
+
   // Helper function to get the filename for a given permutation.
   std::string getFilenameForPermutation(const Permutation& permutation,
                                         bool internal) const;
@@ -840,6 +856,8 @@ class IndexImpl {
   FRIEND_TEST(IndexImpl, writePatternsToFile);
   FRIEND_TEST(IndexImpl, loadConfigFromOldIndex);
   FRIEND_TEST(IndexImpl, dateOfIndexBuild);
+
+  friend struct qlever::IndexClonerAccess;
 
   bool isLiteral(std::string_view object) const;
 

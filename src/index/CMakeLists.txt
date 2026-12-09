@@ -23,7 +23,7 @@ add_library(index
         CompressedRelation.cpp
         PatternCreator.cpp ScanSpecification.cpp
         DeltaTriples.cpp TextScoring.cpp TextScoringEnum.cpp TextIndexReadWrite.cpp
-        TextIndexBuilder.cpp GraphFilter.cpp IndexRebuilder.cpp GraphNameManager.cpp
+        TextIndexBuilder.cpp GraphFilter.cpp IndexRebuilder.cpp IndexCloner.cpp GraphNameManager.cpp
         IndexFormatConverter.cpp IndexSwap.cpp
         IdTableUtils.cpp ExportIds.cpp LocalVocabContextImpl.cpp
         CompressedExternalIdTableSorterInstantiations.cpp

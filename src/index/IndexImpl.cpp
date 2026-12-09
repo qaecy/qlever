@@ -417,7 +417,21 @@ void IndexImpl::createFromFiles(
   // case any of the permutations fail.
   writeConfiguration();
 
-  auto& firstSorter = *indexBuilderData.sorter_.firstPermutationSorter_;
+  createPermutationsFromSorters(
+      indexBuilderData.sorter_,
+      indexBuilderData.vocabularyMetaData_.getNextBlankNodeIndex(),
+      idOfHasPatternDuringIndexBuilding_.value(),
+      idOfInternalGraphDuringIndexBuilding_.value());
+}
+
+// _____________________________________________________________________________
+void IndexImpl::createPermutationsFromSorters(
+    FirstPermutationSorterAndInternalTriplesAsPso& sorters,
+    size_t nextBlankNodeIndex, Id hasPatternId, Id internalGraphId) {
+  idOfHasPatternDuringIndexBuilding_ = hasPatternId;
+  idOfInternalGraphDuringIndexBuilding_ = internalGraphId;
+
+  auto& firstSorter = *sorters.firstPermutationSorter_;
 
   size_t numTriplesInternal = 0;
   size_t numPredicatesInternal = 0;
@@ -425,12 +439,11 @@ void IndexImpl::createFromFiles(
   // Create the internal PSO and POS permutations. This has to be called AFTER
   // all triples have been added to the `internalTriplesPso_` sorter, in
   // particular, after the patterns have been created.
-  auto createInternalPsoAndPosAndSetMetadata = [this, &numTriplesInternal,
-                                                &numPredicatesInternal,
-                                                &indexBuilderData]() {
-    std::tie(numTriplesInternal, numPredicatesInternal) =
-        createInternalPSOandPOS(*indexBuilderData.sorter_.internalTriplesPso_);
-  };
+  auto createInternalPsoAndPosAndSetMetadata =
+      [this, &numTriplesInternal, &numPredicatesInternal, &sorters]() {
+        std::tie(numTriplesInternal, numPredicatesInternal) =
+            createInternalPSOandPOS(*sorters.internalTriplesPso_);
+      };
 
   auto firstSorterWithUnique =
       ad_utility::uniqueBlockView(firstSorter.getSortedOutput());
@@ -465,17 +478,15 @@ void IndexImpl::createFromFiles(
     auto patternOutput = createFirstPermutationPair(
         NumColumnsIndexBuilding, std::move(firstSorterWithUnique));
     firstSorter.clearUnderlying();
-    auto thirdSorterPtr =
-        buildOspWithPatterns(std::move(patternOutput.value()),
-                             *indexBuilderData.sorter_.internalTriplesPso_);
+    auto thirdSorterPtr = buildOspWithPatterns(std::move(patternOutput.value()),
+                                               *sorters.internalTriplesPso_);
     createInternalPsoAndPosAndSetMetadata();
     createThirdPermutationPair(NumColumnsIndexBuilding + 2,
                                thirdSorterPtr->template getSortedBlocks<0>());
     configurationJson_["has-all-permutations"] = true;
   }
 
-  configurationJson_[BLANK_NODE_ALLOCATION_START] =
-      indexBuilderData.vocabularyMetaData_.getNextBlankNodeIndex();
+  configurationJson_[BLANK_NODE_ALLOCATION_START] = nextBlankNodeIndex;
 
   addInternalStatisticsToConfiguration(numTriplesInternal,
                                        numPredicatesInternal);
@@ -680,6 +691,23 @@ IndexBuilderDataAsExternalVector IndexImpl::passFileForVocabulary(
 }
 
 // _____________________________________________________________________________
+FirstPermutationSorterAndInternalTriplesAsPso IndexImpl::makeEmptySorters()
+    const {
+  auto firstPtr =
+      [&]() -> std::unique_ptr<
+                ad_utility::CompressedExternalIdTableSorterTypeErased> {
+    if (loadAllPermutations_) {
+      return makeSorterPtr<FirstPermutation>("first");
+    } else {
+      return makeSorterPtr<SortByPSO>("first");
+    }
+  }();
+  auto internalTriplesPtr =
+      makeSorterPtr<SortByPSO, NumColumnsIndexBuilding>("internalTriples");
+  return {std::move(firstPtr), std::move(internalTriplesPtr)};
+}
+
+// _____________________________________________________________________________
 template <typename Func>
 auto IndexImpl::convertPartialToGlobalIds(BuildPartialVocabulariesResult& data,
                                           Func isQLeverInternalTriple)
@@ -692,19 +720,9 @@ auto IndexImpl::convertPartialToGlobalIds(BuildPartialVocabulariesResult& data,
   const auto partialVocabSuffixes = data.partialVocabularySuffixes();
 
   // Iterate over all partial vocabularies.
-  auto resultPtr =
-      [&]() -> std::unique_ptr<
-                ad_utility::CompressedExternalIdTableSorterTypeErased> {
-    if (loadAllPermutations()) {
-      return makeSorterPtr<FirstPermutation>("first");
-    } else {
-      return makeSorterPtr<SortByPSO>("first");
-    }
-  }();
-  auto internalTriplesPtr =
-      makeSorterPtr<SortByPSO, NumColumnsIndexBuilding>("internalTriples");
-  auto& result = *resultPtr;
-  auto& internalResult = *internalTriplesPtr;
+  auto sorters = makeEmptySorters();
+  auto& result = *sorters.firstPermutationSorter_;
+  auto& internalResult = *sorters.internalTriplesPso_;
   using Buffer = IdTableStatic<NumColumnsIndexBuilding>;
   struct Buffers {
     IdTableStatic<NumColumnsIndexBuilding> triples_;
@@ -855,7 +873,7 @@ auto IndexImpl::convertPartialToGlobalIds(BuildPartialVocabulariesResult& data,
   lookupQueue.finish();
   writeQueue.finish();
   AD_LOG_INFO << progressBar.getFinalProgressString() << std::flush;
-  return {std::move(resultPtr), std::move(internalTriplesPtr)};
+  return sorters;
 }
 
 // _____________________________________________________________________________
