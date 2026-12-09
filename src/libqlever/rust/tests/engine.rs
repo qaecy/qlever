@@ -164,3 +164,11 @@ fn a_missing_index_fails_to_open_with_a_message() {
 fn a_library_that_is_not_there_is_a_load_error() {
     assert!(matches!(load(Path::new("/nonexistent/libqlever_c.so")), Err(Error::Load(_))));
 }
+
+#[test]
+#[ignore = "needs libqlever_c and qlever-cli: run in the qlever toolchain container"]
+// A library built without PIC writes the host's TLS, so a thread exit after loading it aborts.
+fn a_thread_that_loaded_the_library_exits_cleanly() {
+    assert!(std::thread::spawn(library).join().is_ok());
+    assert!(std::thread::spawn(|| ()).join().is_ok());
+}

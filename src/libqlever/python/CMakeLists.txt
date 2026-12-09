@@ -1,7 +1,7 @@
 # The `qlever_embedded` Python module (see `QleverEmbeddedModule.cpp`). Built
 # only with `-DQLEVER_PYTHON_BINDINGS=ON`, against the Python found here (3.12,
 # the version the consuming service runs). Every library it links must be
-# position-independent, so configure the whole build with
+# position-independent, so the parent CMakeLists refuses to configure without
 # `-DCMAKE_POSITION_INDEPENDENT_CODE=ON`.
 find_package(Python 3.12 COMPONENTS Interpreter Development.Module REQUIRED)
 

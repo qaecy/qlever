@@ -61,3 +61,9 @@ option(QLEVER_PYTHON_BINDINGS "Build the qlever_embedded Python module" OFF)
 if (QLEVER_PYTHON_BINDINGS)
     add_subdirectory(python)
 endif ()
+
+# Shared libraries loaded into a host must not use local-exec TLS.
+if ((QLEVER_C_BINDINGS OR QLEVER_PYTHON_BINDINGS) AND NOT CMAKE_POSITION_INDEPENDENT_CODE)
+    message(FATAL_ERROR "The C and Python bindings are shared libraries loaded into a host: configure with "
+            "-DCMAKE_POSITION_INDEPENDENT_CODE=ON (without it, thread_locals use local-exec TLS that overwrites the host's TLS).")
+endif ()
