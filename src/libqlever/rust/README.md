@@ -5,6 +5,8 @@ ABI in `../c` (`qlever.h`), so the C interface and its Rust binding change toget
 
 - **Loading.** The library is loaded at run time (`load(path)`) and its ABI version checked, so a crate that depends on
   this one builds where the library does not exist.
+- **Symbols.** `symbols()` is the list of C functions the binding loads, so a packager can check a shipped library
+  exports them all.
 - **Unsafe code.** Only `src/ffi.rs` has unsafe code, every block with its `SAFETY` reason. Errors arrive typed: the
   status of each call becomes an `Error` (`Invalid`, `Timeout`, `Stopped`, `Failed`).
 - **API.** `open` replays the index's update layer once, and the `Engine` closes it when dropped. `query` streams the

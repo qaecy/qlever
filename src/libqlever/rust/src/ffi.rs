@@ -69,31 +69,50 @@ impl std::fmt::Debug for Functions {
     }
 }
 
+pub fn symbols() -> [&'static str; 12] {
+    [
+        "qlever_abi_version",
+        "qlever_open",
+        "qlever_close",
+        "qlever_query",
+        "qlever_update",
+        "qlever_write_file",
+        "qlever_counts",
+        "qlever_rebuild",
+        "qlever_clone",
+        "qlever_write_view",
+        "qlever_load_view",
+        "qlever_free",
+    ]
+}
+
 fn symbol<T: Copy>(
     library: &libloading::Library,
-    name: &[u8],
+    name: &str,
 ) -> Result<T, Error> {
     // SAFETY: each name is looked up with the signature `qlever.h` declares for it, and the pointer is only used
     // while `library`, which the `Library` holding these functions owns, stays loaded.
-    unsafe { library.get::<T>(name) }.map(|s| *s).map_err(|e| Error::Load(e.to_string()))
+    unsafe { library.get::<T>(name.as_bytes()) }.map(|s| *s).map_err(|e| Error::Load(e.to_string()))
 }
 
 pub(crate) fn loaded(path: &Path) -> Result<(libloading::Library, Functions), Error> {
     // SAFETY: loading runs the library's initializers; libqlever_c's are QLever's own static constructors.
     let library = unsafe { libloading::Library::new(path) }.map_err(|e| Error::Load(e.to_string()))?;
+    let [abi_version, open, close, query, update, write_file, counts, rebuild, clone, write_view, load_view, free] =
+        symbols();
     let functions = Functions {
-        abi_version: symbol(&library, b"qlever_abi_version\0")?,
-        open: symbol(&library, b"qlever_open\0")?,
-        close: symbol(&library, b"qlever_close\0")?,
-        query: symbol(&library, b"qlever_query\0")?,
-        update: symbol(&library, b"qlever_update\0")?,
-        write_file: symbol(&library, b"qlever_write_file\0")?,
-        counts: symbol(&library, b"qlever_counts\0")?,
-        rebuild: symbol(&library, b"qlever_rebuild\0")?,
-        clone: symbol(&library, b"qlever_clone\0")?,
-        write_view: symbol(&library, b"qlever_write_view\0")?,
-        load_view: symbol(&library, b"qlever_load_view\0")?,
-        free: symbol(&library, b"qlever_free\0")?,
+        abi_version: symbol(&library, abi_version)?,
+        open: symbol(&library, open)?,
+        close: symbol(&library, close)?,
+        query: symbol(&library, query)?,
+        update: symbol(&library, update)?,
+        write_file: symbol(&library, write_file)?,
+        counts: symbol(&library, counts)?,
+        rebuild: symbol(&library, rebuild)?,
+        clone: symbol(&library, clone)?,
+        write_view: symbol(&library, write_view)?,
+        load_view: symbol(&library, load_view)?,
+        free: symbol(&library, free)?,
     };
     Ok((library, functions))
 }
